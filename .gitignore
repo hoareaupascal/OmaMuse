@@ -1,0 +1,44 @@
+# Dependencies and build outputs
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+coverage/
+
+# Temporary files and caches
+*.local
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+.cache/
+.vite/
+
+# Local databases and user-generated application data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+/database/
+/library/
+/thumbnails/
+/previews/
+/tmp/
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+desktop.ini
