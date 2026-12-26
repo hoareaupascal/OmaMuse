@@ -194,5 +194,4 @@ Verified on Omarchy 4.6.2 (Wayland/Hyprland), isolated `XDG_DATA_HOME` for clean
 - Thumbnails/previews are not automatically regenerated if missing; restore from backup or use the regeneration command/service.
 - No auto-update, code signing, arm64 build or `.desktop` integration for the raw AppImage. The `.deb` installs a desktop entry; Omarchy users should use the AppImage or build from source.
 - The AppImage is ~102 MiB because it carries WebKitGTK expectations and is uncompressed beyond squashfs.
-- License is not yet finalized (`README.md` states “To be determined”).
 - GUI-level manual testing was performed for gallery rendering, viewer open/navigation/close, search/filter/tag UI and light/dark themes; some secondary actions (native picker/drag-drop, export save dialog, palette/fact click-to-copy, metadata edit submit, delete confirmation) are covered by backend integration tests/build checks rather than full GUI automation.

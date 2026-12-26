@@ -302,7 +302,7 @@ The project documentation is the source of truth for development.
 
 ## License
 
-To be determined.
+This project is licensed under the [MIT License](LICENSE).
 
 ---
 

@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "description": "OmaMuse — a local-first visual inspiration library for Omarchy.",
+  "license": "MIT",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },
