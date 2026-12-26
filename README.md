@@ -10,6 +10,8 @@ Inspired by Pinterest and modern visual asset managers, OmaMuse provides a beaut
 
 Whether it's UI designs, web interfaces, typography, interior design, architecture or photography, OmaMuse keeps all your visual references organized in one place.
 
+![OmaMuse main window](screenshots/main.png)
+
 ## Philosophy
 
 - **Omarchy-native:** Designed specifically for the Omarchy ecosystem, respecting its active theme, typography and visual conventions.
