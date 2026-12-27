@@ -4,7 +4,7 @@
 
 OmaMuse is a local-first, Omarchy-exclusive desktop application for collecting, organizing and managing visual inspiration.
 
-The application provides a Pinterest-style image library with collections, folders, tags, metadata extraction and image inspection.
+The application provides a Pinterest-style image library with collections, folders, tags, multi-image sets, metadata extraction and image inspection.
 
 The initial release must operate entirely locally.
 
@@ -106,10 +106,11 @@ Rust should expose clearly defined application commands to the React frontend.
 
 Responsibilities:
 - Image records.
+- Multi-image sets, ordered set membership, shared set metadata/tags and cover selection.
 - Collections.
 - Folder hierarchy.
 - Tags.
-- Image-tag relationships.
+- Image-tag and set-tag relationships.
 - Favorites.
 - Image metadata.
 - Color palettes.
@@ -147,6 +148,7 @@ Responsible for coordinating application operations.
 Examples:
 - Image import service.
 - Image library service.
+- Image set service (membership, cover, order, shared metadata, dissolve/delete).
 - Collection service.
 - Folder service.
 - Tag service.
@@ -269,12 +271,13 @@ src-tauri/
 │   │   ├── image_service.rs
 │   │   ├── metadata_service.rs
 │   │   ├── thumbnail_service.rs
+│   │   ├── set_service.rs
 │   │   └── color_service.rs
 │   │
 │   ├── database/
 │   │   ├── connection.rs
 │   │   ├── migrations/
-│   │   └── repositories/
+│   │   └── repositories/   (incl. image_sets.rs)
 │   │
 │   ├── storage/
 │   │   ├── mod.rs
@@ -301,6 +304,16 @@ Examples:
 - `update_image_metadata`
 - `delete_image`
 - `export_image`
+- `get_image_set_details`
+- `update_image_set_details`
+- `rename_image_set`
+- `set_image_set_cover`
+- `reorder_image_set`
+- `remove_image_from_set`
+- `delete_image_set`
+- `set_image_set_favorite`
+- `move_image_set`
+- `add_images_to_set`
 - `get_collections`
 - `create_collection`
 - `get_folders`
@@ -364,6 +377,7 @@ When importing an image:
 6. Extract a deterministic representative color palette and tone.
 7. Atomically move the original and derivatives into their final storage keys.
 8. In one transaction, insert the image record, metadata and palette rows into SQLite.
+9. For a multi-file selection that imports at least two images, create one set in selection order (first image as cover) and add members; single-file imports skip this step entirely.
 
 The import process should handle errors safely.
 
@@ -519,6 +533,16 @@ The implementation should be reasonably lightweight and avoid unnecessary proces
 - **Viewer/filter robustness:** `Gallery` keeps an independent `viewerImage` snapshot; metadata edits update both the gallery item and viewer snapshot, and when search/filters are active the gallery reloads behind the open viewer (viewer stays open; navigation falls back if the current image no longer matches).
 - **Keyboard/accessibility polish:** App shortcuts `/`, `Ctrl+F`, `Ctrl+O` (import), `Ctrl+,` (settings), suppressed while modal dialogs/viewer are open; viewer Escape/Left/Right/Enter; `ContextMenu` focuses its first enabled item and supports ArrowUp/ArrowDown/Home/End/Escape; filter bar wraps on narrow windows instead of horizontal overflow; image-card handler props are stable for `React.memo`.
 - **Frontend tests:** Vitest 5 (dev dependency) with Node environment and `react-dom/server` rendering; tests for `formatFileSize`, `imageUrl`, `FilterBar`, `ImportSummary` and `themeTokens` (`npm test`).
+
+### Multi-Image Sets Implementation Notes (as built)
+
+- **Migration 3 (`image_sets`, `0003_image_sets.sql`):** additive tables `image_sets` (shared title/description/visual theme/design scheme/favorite, collection/folder, required `cover_image_id` with `ON DELETE RESTRICT`, timestamps), `image_set_members` (composite PK `(set_id, image_id)`, `UNIQUE(image_id)`, `UNIQUE(set_id, position)`, cascading set/image FKs) and `image_set_tags` (composite PK, cascading FKs) plus indexes. `migrations::LATEST_VERSION = 3`; existing single-image rows are untouched and pre-upgrade backups are created automatically.
+- **Repositories/services:** `database/repositories/image_sets.rs` handles set rows, membership order (two-phase position rewrite avoiding UNIQUE collisions), cover/favorite/move/details/tags; `services/set_service.rs` implements details, transactional metadata/tag editing, rename, cover, reorder, add-imported, member removal (detach for >=3, dissolve + metadata/tag/favorite inheritance for 2), safe whole-set deletion with staged file restore on DB failure, set favorite/move. `image_service` exposes safe file-staging helpers, guards member-level delete/update, supports `import_files_with_title` (multi-file grouping after normal per-file import) and `import_files_into_set` (append to existing set, cleanup on linking failure). Direct member favorite/move/delete/update is refused with `Conflict`.
+- **Set-aware gallery query:** a `cards` CTE unions standalone images (no membership) with sets presented via cover image (member count, set shared metadata, cover technical fields). Pagination/totals count cards (one per set). Search matches set title/description/set tags plus member filenames; technical filters (format/tone/dominant color/resolution) require a single standalone image or member image to satisfy the active combination; visual theme/design scheme use set shared fields; tag filters use `image_set_tags` for sets and `image_tags` for standalone images. Facets union image metadata + set theme/scheme; tag counts include set tags. Folder deletion clears `image_sets.folder_id` and member image `folder_id`.
+- **Import UI:** `useImageImport` imports single files immediately as before; multi-file selections are held in `pendingPaths` and `ImportSetDialog` shows selection count, file list and optional title before calling `import_images` with `setTitle`. `ImportSummary` reports when a set was created; `ImportReport.setId` carries the new set ID.
+- **Gallery/cards:** `GalleryImage` now includes `kind` (`image`/`set`), `coverImageId` and `imageCount`. `ImageCard` uses the cover image ID for its thumbnail; sets show only a subtle stacked-image badge with count and a set meta line, while single-image cards remain unchanged. Set card context menu adds Rename set, Manage set and Delete set (confirmed); favorite/move call set commands; move dialog handles sets. Gallery updates set card fields from returned set details.
+- **Viewer:** `Viewer.tsx` preserves the existing single-image viewer as `SingleImageViewer`; `SetViewer` fetches `ImageSetDetails`, displays one member at a time with prev/next arrows, `1 / N` position indicator, clickable thumbnail strip, Left/Right keys, horizontal wheel/shift-wheel and touch swipe navigation, and separates shared **Set** inspector facts/tags from **Current image** facts/palette. Actions: Export current image, Open Full, Edit shared set metadata (`EditSetMetadataDialog`), Manage set (`ManageSetDialog`), Remove current image from set (confirmed; kept as single), Delete set (confirmed). `ManageSetDialog` handles rename, cover, reorder, remove with inline confirmation, add images via native picker, and delete set with inline confirmation.
+- **Tests:** `src-tauri/tests/image_sets.rs` covers single vs multi import, order/cover/metadata, one-card-per-set gallery, search/filter/facets/tags, favorite/move, cover/reorder/add/remove/dissolve/delete with file cleanup/DB-failure restore, member-op guards, folder survival and v2→v3 migration preservation. Frontend tests cover carousel index wrap/reorder helpers, set/single `ImageCard` rendering, `ImportSetDialog` selection count/title and `ImportSummary` set notice.
 
 ---
 
@@ -694,12 +718,12 @@ Test:
 
 Test:
 - Component behavior.
-- Gallery interactions.
+- Gallery interactions (including set card badges/cover usage).
 - Collection navigation.
 - Tag management.
 - Search and filters.
-- Image viewer navigation.
-- Metadata editing.
+- Image viewer and set carousel navigation.
+- Metadata editing/import set dialog.
 
 ### Integration Tests
 

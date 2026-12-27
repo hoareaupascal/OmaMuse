@@ -19,6 +19,7 @@ import {
   SidebarIcon
 } from '../components/Icons'
 import { StatusBar } from '../components/StatusBar'
+import { ImportSetDialog } from '../features/import/ImportSetDialog'
 import { ImportSummary } from '../features/import/ImportSummary'
 import { useImageImport } from '../features/import/useImageImport'
 import * as libraryApi from '../features/library/api'
@@ -136,7 +137,10 @@ export default function App() {
     error: importError,
     importing,
     dragActive,
+    pendingPaths,
     pickImages,
+    confirmPendingSetImport,
+    cancelPendingSetImport,
     clearReport: clearImportReport
   } = useImageImport()
   const { facets, tags } = useFacets(facetsKey)
@@ -171,7 +175,7 @@ export default function App() {
         return
       }
       if (typing) return
-      if (viewerOpen || dialog) return
+      if (viewerOpen || dialog || pendingPaths) return
 
       const modified = (event.metaKey || event.ctrlKey) && !event.altKey
       if (event.key.toLowerCase() === 'f' && modified) {
@@ -198,7 +202,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focusSearch, pickImages, viewerOpen, dialog, page])
+  }, [focusSearch, pickImages, viewerOpen, dialog, pendingPaths, page])
 
   const selectAll = useCallback(() => {
     setPage('library')
@@ -652,6 +656,14 @@ export default function App() {
             <span>Drop images to import</span>
           </div>
         </div>
+      ) : null}
+
+      {pendingPaths ? (
+        <ImportSetDialog
+          paths={pendingPaths}
+          onConfirm={confirmPendingSetImport}
+          onClose={cancelPendingSetImport}
+        />
       ) : null}
 
       {explorerMenu ? (

@@ -7,7 +7,9 @@ use image::DynamicImage;
 use rusqlite::Connection;
 use uuid::Uuid;
 
-use crate::database::repositories::{collections, folders, images, metadata, palettes, tags};
+use crate::database::repositories::{
+    collections, folders, image_sets, images, metadata, palettes, tags,
+};
 use crate::database::validation::normalize_tag_name;
 use crate::database::Database;
 use crate::error::{AppError, Result};
@@ -15,7 +17,7 @@ use crate::models::{
     DerivativeResult, Image, ImageDetails, ImageMetadataInput, ImportItemResult, ImportItemStatus,
     ImportReport, NewImage, PaletteResult, TagSummary, Tone, UpdateImageDetailsInput,
 };
-use crate::services::{color_service, metadata_service, thumbnail_service};
+use crate::services::{color_service, metadata_service, set_service, thumbnail_service};
 use crate::storage::{DerivativeKind, StorageProvider};
 
 pub const DEFAULT_COLLECTION_NAME: &str = "Unsorted";
@@ -87,6 +89,7 @@ fn import_inner(
     path: &Path,
     filename: &str,
     destination_collection: &str,
+    destination_folder: Option<&str>,
 ) -> Result<ImportOutcome> {
     let file_metadata = fs::metadata(path)
         .map_err(|err| AppError::Image(format!("cannot read file: {err}")))?;
@@ -150,7 +153,7 @@ fn import_inner(
         let dominant = palette.colors.first().cloned();
         let new_image = NewImage {
             collection_id: destination_collection.to_string(),
-            folder_id: None,
+            folder_id: destination_folder.map(str::to_string),
             filename: filename.to_string(),
             title: None,
             description: None,
@@ -203,6 +206,7 @@ fn import_one(
     storage: &dyn StorageProvider,
     path: &Path,
     destination_collection: &str,
+    destination_folder: Option<&str>,
 ) -> ImportItemResult {
     let filename = path
         .file_name()
@@ -214,7 +218,14 @@ fn import_one(
         return failed_item(path, "file has no usable filename");
     };
 
-    match import_inner(db, storage, path, &filename, destination_collection) {
+    match import_inner(
+        db,
+        storage,
+        path,
+        &filename,
+        destination_collection,
+        destination_folder,
+    ) {
         Ok(ImportOutcome::Imported(image_id)) => ImportItemResult {
             source_path: path.to_string_lossy().to_string(),
             filename,
@@ -244,12 +255,27 @@ fn import_one(
 
 /// Import one or more image files locally. Per-file failures are reported in
 /// the returned report without aborting the rest of the batch. Returns an
-/// error only when the destination collection cannot be resolved.
+/// error only when the destination collection cannot be resolved or when
+/// grouping a multi-file batch into an image set fails.
+///
+/// A single selected file keeps the original single-image behavior. When more
+/// than one file is selected and at least two images import successfully, one
+/// image set is created in selection order with the first image as cover.
 pub fn import_files(
     db: &Database,
     storage: &dyn StorageProvider,
     paths: &[PathBuf],
     collection_id: Option<&str>,
+) -> Result<ImportReport> {
+    import_files_with_title(db, storage, paths, collection_id, None)
+}
+
+pub fn import_files_with_title(
+    db: &Database,
+    storage: &dyn StorageProvider,
+    paths: &[PathBuf],
+    collection_id: Option<&str>,
+    set_title: Option<&str>,
 ) -> Result<ImportReport> {
     if paths.is_empty() {
         return Ok(ImportReport::empty());
@@ -260,16 +286,86 @@ pub fn import_files(
         imported: 0,
         duplicates_skipped: 0,
         failed: 0,
+        set_id: None,
         items: Vec::with_capacity(paths.len()),
     };
+    let mut imported_ids: Vec<String> = Vec::new();
     for path in paths {
-        let item = import_one(db, storage, path, &destination_collection);
+        let item = import_one(db, storage, path, &destination_collection, None);
         match item.status {
-            ImportItemStatus::Imported => report.imported += 1,
+            ImportItemStatus::Imported => {
+                report.imported += 1;
+                if let Some(image_id) = &item.image_id {
+                    imported_ids.push(image_id.clone());
+                }
+            }
             ImportItemStatus::Duplicate => report.duplicates_skipped += 1,
             ImportItemStatus::Failed => report.failed += 1,
         }
         report.items.push(item);
+    }
+    if paths.len() > 1 && imported_ids.len() >= 2 {
+        let set_id = set_service::create_set_from_imported(
+            db,
+            &destination_collection,
+            None,
+            set_title,
+            &imported_ids,
+        )?;
+        report.set_id = Some(set_id);
+    }
+    Ok(report)
+}
+
+/// Import additional image files directly into an existing image set. Each
+/// successfully imported image is appended to the set in selection order;
+/// duplicates and failed files are reported per item.
+pub fn import_files_into_set(
+    db: &Database,
+    storage: &dyn StorageProvider,
+    set_id: &str,
+    paths: &[PathBuf],
+) -> Result<ImportReport> {
+    if paths.is_empty() {
+        return Ok(ImportReport::empty());
+    }
+    let set = db.with_conn(|conn| image_sets::get(conn, set_id))?;
+    let mut report = ImportReport {
+        total: paths.len(),
+        imported: 0,
+        duplicates_skipped: 0,
+        failed: 0,
+        set_id: Some(set.id.clone()),
+        items: Vec::with_capacity(paths.len()),
+    };
+    let mut imported_ids: Vec<String> = Vec::new();
+    for path in paths {
+        let item = import_one(
+            db,
+            storage,
+            path,
+            &set.collection_id,
+            set.folder_id.as_deref(),
+        );
+        match item.status {
+            ImportItemStatus::Imported => {
+                report.imported += 1;
+                if let Some(image_id) = &item.image_id {
+                    imported_ids.push(image_id.clone());
+                }
+            }
+            ImportItemStatus::Duplicate => report.duplicates_skipped += 1,
+            ImportItemStatus::Failed => report.failed += 1,
+        }
+        report.items.push(item);
+    }
+    if !imported_ids.is_empty() {
+        if let Err(err) = set_service::add_imported_to_set(db, set_id, &imported_ids) {
+            for image_id in &imported_ids {
+                let _ = delete_image(db, storage, image_id);
+            }
+            return Err(err);
+        }
     }
     Ok(report)
 }
@@ -368,7 +464,7 @@ fn clean_optional(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|text| !text.is_empty())
 }
 
-fn image_details_with_conn(conn: &Connection, image_id: &str) -> Result<ImageDetails> {
+pub(crate) fn image_details_with_conn(conn: &Connection, image_id: &str) -> Result<ImageDetails> {
     let image = images::get(conn, image_id)?;
     let collection = collections::get(conn, &image.collection_id)?;
     let folder_name = match &image.folder_id {
@@ -462,6 +558,11 @@ pub fn update_image_details(
 
     db.with_conn(|conn| {
         let _image = images::get(conn, image_id)?;
+        if image_sets::find_set_for_image(conn, image_id)?.is_some() {
+            return Err(AppError::Conflict(
+                "Image belongs to an image set. Edit the set metadata instead.".to_string(),
+            ));
+        }
         let tx = conn.unchecked_transaction()?;
 
         images::update_details(&tx, image_id, title.as_deref(), description.as_deref())?;
@@ -508,21 +609,20 @@ pub fn update_image_details(
     })
 }
 
-/// Delete an image and its managed files safely.
-///
-/// Managed files are first renamed into the temporary directory; the database
-/// row is then deleted in its own transaction. If the database delete fails,
-/// the renamed files are restored. On success the staged files are removed.
-pub fn delete_image(db: &Database, storage: &dyn StorageProvider, image_id: &str) -> Result<()> {
-    let image = db.with_conn(|conn| images::get(conn, image_id))?;
-
+/// Rename an image's existing managed files (original, thumbnail, preview)
+/// into `tmp/` for safe deletion. On any failure, already-staged files are
+/// restored before returning the error.
+pub(crate) fn stage_image_files(
+    storage: &dyn StorageProvider,
+    image: &Image,
+) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut managed_paths: Vec<PathBuf> = Vec::new();
     let original_path = storage.resolve_key(&image.storage_key)?;
     if original_path.exists() {
         managed_paths.push(original_path);
     }
     for kind in [DerivativeKind::Thumbnail, DerivativeKind::Preview] {
-        if let Some(path) = storage.resolve_derivative(image_id, kind)? {
+        if let Some(path) = storage.resolve_derivative(&image.id, kind)? {
             managed_paths.push(path);
         }
     }
@@ -537,9 +637,7 @@ pub fn delete_image(db: &Database, storage: &dyn StorageProvider, image_id: &str
             .unwrap_or("file");
         let staged_path = tmp_dir.join(format!("delete-{}-{file_name}", Uuid::new_v4()));
         if let Err(err) = fs::rename(path, &staged_path) {
-            for (original, staged_path) in staged.iter().rev() {
-                let _ = fs::rename(staged_path, original);
-            }
+            restore_staged_files(&staged);
             return Err(AppError::Storage(format!(
                 "failed to stage {} for deletion: {err}",
                 path.display()
@@ -547,18 +645,46 @@ pub fn delete_image(db: &Database, storage: &dyn StorageProvider, image_id: &str
         }
         staged.push((path.clone(), staged_path));
     }
+    Ok(staged)
+}
+
+pub(crate) fn restore_staged_files(staged: &[(PathBuf, PathBuf)]) {
+    for (original, staged_path) in staged.iter().rev() {
+        let _ = fs::rename(staged_path, original);
+    }
+}
+
+pub(crate) fn remove_staged_files(staged: &[(PathBuf, PathBuf)]) {
+    for (_, staged_path) in staged {
+        let _ = fs::remove_file(staged_path);
+    }
+}
+
+/// Delete an image and its managed files safely.
+///
+/// Managed files are first renamed into the temporary directory; the database
+/// row is then deleted in its own transaction. If the database delete fails,
+/// the renamed files are restored. On success the staged files are removed.
+/// Images that belong to an image set must be removed from the set (or the
+/// whole set deleted) so sets never lose their cover or ordering invariants.
+pub fn delete_image(db: &Database, storage: &dyn StorageProvider, image_id: &str) -> Result<()> {
+    let membership = db.with_conn(|conn| image_sets::find_set_for_image(conn, image_id))?;
+    if membership.is_some() {
+        return Err(AppError::Conflict(
+            "Image belongs to an image set. Remove it from the set or delete the set instead."
+                .to_string(),
+        ));
+    }
+    let image = db.with_conn(|conn| images::get(conn, image_id))?;
+    let staged = stage_image_files(storage, &image)?;
 
     match db.with_conn(|conn| images::delete(conn, image_id).map(|_| ())) {
         Ok(()) => {
-            for (_, staged_path) in &staged {
-                let _ = fs::remove_file(staged_path);
-            }
+            remove_staged_files(&staged);
             Ok(())
         }
         Err(err) => {
-            for (original, staged_path) in staged.iter().rev() {
-                let _ = fs::rename(staged_path, original);
-            }
+            restore_staged_files(&staged);
             Err(err)
         }
     }

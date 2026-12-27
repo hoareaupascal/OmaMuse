@@ -106,7 +106,8 @@ Replace the AppImage/binary with the new release and launch it. On startup:
 1. The managed storage layout is ensured and stale files in `tmp/` are removed.
 2. SQLite migrations are applied in order. Each migration runs in a transaction with its `user_version` bump.
 3. Before upgrading an existing database (`user_version > 0`), a consistent snapshot is written next to it as `database/omamuse.backup-v<from-version>-<timestamp>.db` using `VACUUM INTO`.
-4. If a migration fails, that migration rolls back and no `user_version` bump is committed.
+4. Migration 3 (`image_sets`, `image_set_members`, `image_set_tags`) is additive and preserves all existing single-image rows; upgrading from schema v1/v2 keeps your library intact and creates the backup snapshot first.
+5. If a migration fails, that migration rolls back and no `user_version` bump is committed.
 
 Migration backups are not deleted automatically. They can be removed manually once a new version has been verified.
 
@@ -183,7 +184,7 @@ Verified on Omarchy 4.6.2 (Wayland/Hyprland), isolated `XDG_DATA_HOME` for clean
 - Automated checks: **54 Rust tests** and **14 frontend Vitest tests** pass; strict TypeScript and Vite production build pass.
 - Performance test with 1,000 seeded images: seeding ~146ms, query suite ~34ms on this machine.
 
-## 8. Known Limitations in V1.0.0
+## 8. Known Limitations in V1.0.0 / Post-V1 Image Sets
 
 - Search uses parameterized SQLite `LIKE` substring matching (no FTS5 ranking/prefix search yet).
 - AVIF input is recognised but rejected; JPEG, PNG, WebP and GIF (static first frame) are supported. No video.
@@ -191,6 +192,7 @@ Verified on Omarchy 4.6.2 (Wayland/Hyprland), isolated `XDG_DATA_HOME` for clean
 - Viewer navigation wraps within the loaded result page and auto-loads more near the end.
 - Collections are flat; deleting a non-empty collection is refused until emptied. Folder reordering and drag-and-drop organization are not implemented (collection Move up/down is).
 - Tag editing is comma-separated plus suggestion chips in the metadata editor; bulk tag operations are not implemented.
+- Multi-image sets require at least two images; removing from a two-image set dissolves it into a single-image entry (shared metadata inherited by the remaining image). Gallery pagination counts one card per set while explorer collection/folder counts still count each member image. Sets cannot be reordered against each other beyond the existing gallery sort modes.
 - Thumbnails/previews are not automatically regenerated if missing; restore from backup or use the regeneration command/service.
 - No auto-update, code signing, arm64 build or `.desktop` integration for the raw AppImage. The `.deb` installs a desktop entry; Omarchy users should use the AppImage or build from source.
 - The AppImage is ~102 MiB because it carries WebKitGTK expectations and is uncompressed beyond squashfs.

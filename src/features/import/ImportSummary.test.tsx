@@ -67,4 +67,15 @@ describe('ImportSummary', () => {
     expect(markup).toContain('Import failed')
     expect(markup).toContain('Importing needs the OmaMuse desktop window.')
   })
+
+  it('mentions when a multi-file import was saved as an image set', () => {
+    const markup = renderToStaticMarkup(
+      <ImportSummary
+        report={{ ...report, setId: 'set-1234' }}
+        error={null}
+        onDismiss={() => {}}
+      />
+    )
+    expect(markup).toContain('image set created')
+  })
 })

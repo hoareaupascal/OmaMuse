@@ -28,6 +28,7 @@ export function ImportSummary({ report, error, onDismiss }: ImportSummaryProps) 
               {report.imported} imported
               {report.duplicatesSkipped > 0 ? ` · ${report.duplicatesSkipped} duplicates skipped` : ''}
               {report.failed > 0 ? ` · ${report.failed} failed` : ''}
+              {report.setId ? ' · image set created' : ''}
             </span>
           ) : null}
         </div>

@@ -658,6 +658,35 @@ No cloud account or remote service should be required.
 
 ---
 
+# POST-V1 — MULTI-IMAGE SETS
+
+## Status
+
+Implemented as an additive post-v1 feature on schema v3.
+
+## Objective
+
+Group multiple imported images into one Pinterest-style gallery card and browsable carousel while preserving existing single-image behavior and local-first storage.
+
+## Tasks
+
+- Add schema v3 (`image_sets`, `image_set_members`, `image_set_tags`) with an additive, non-destructive migration that preserves existing single-image rows.
+- Group successful multi-file imports into one ordered set with optional title and first image as cover; keep single-file import behavior unchanged.
+- Render one masonry card per set using cover thumbnail with subtle stacked-image icon and count.
+- Add carousel viewer with arrows, Left/Right keys, position indicator, thumbnail strip, horizontal wheel/touchpad and touch navigation.
+- Separate shared set metadata/tags/favorite/collection/folder from per-image technical metadata in inspector.
+- Add set management: rename, shared metadata/tags edit, cover change, reorder, add images, remove individual image (kept as single), move, favorite, delete set with confirmation.
+- Handle two-image set reduction gracefully (dissolve to single image inheriting shared metadata); safe staged deletion of all set files/rows; guards for direct member operations.
+- Extend gallery search/filters/facets/tag counts for sets; update docs and tests.
+
+## Acceptance Criteria
+
+- Existing single-image records, imports, cards and viewer remain unchanged after migration.
+- Multiple images can be imported as one set, browsed in order, and fully managed with no orphan files/rows or broken references.
+- Rust and frontend test suites cover import grouping, ordering, one-card-per-set gallery, carousel navigation, management operations, cleanup and migration preservation.
+
+---
+
 # FUTURE — POST-V1
 
 These features are explicitly excluded from the initial release.
@@ -685,6 +714,8 @@ Potential future developments:
 - Advanced color search.
 - More advanced visual classification.
 - Additional metadata extraction.
+
+*(Multi-image sets are implemented as a post-v1 feature above; they are no longer future work.)*
 
 ## Future Architectural Rule
 

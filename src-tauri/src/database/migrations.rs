@@ -23,10 +23,15 @@ const MIGRATIONS: &[Migration] = &[
         name: "performance_indexes",
         sql: include_str!("migrations/0002_performance_indexes.sql"),
     },
+    Migration {
+        version: 3,
+        name: "image_sets",
+        sql: include_str!("migrations/0003_image_sets.sql"),
+    },
 ];
 
 /// Latest schema version known to this build.
-pub const LATEST_VERSION: i64 = 2;
+pub const LATEST_VERSION: i64 = 3;
 
 pub fn schema_version(conn: &Connection) -> Result<i64> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))

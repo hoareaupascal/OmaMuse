@@ -1,4 +1,5 @@
 import { invokeCommandOrThrow } from '../../lib/ipc'
+import type { ImportReport } from '../import/types'
 import type {
   CollectionSummary,
   FilterFacets,
@@ -8,8 +9,10 @@ import type {
   GalleryPage,
   GalleryQuery,
   ImageDetails,
+  ImageSetDetails,
   TagListEntry,
-  UpdateImageDetailsInput
+  UpdateImageDetailsInput,
+  UpdateImageSetInput
 } from './types'
 
 export const PAGE_SIZE = 60
@@ -114,4 +117,64 @@ export function renameTag(tagId: string, name: string): Promise<TagListEntry> {
 
 export function deleteTag(tagId: string): Promise<null> {
   return invokeCommandOrThrow<null>('delete_tag', { tagId })
+}
+
+export function getImageSetDetails(setId: string): Promise<ImageSetDetails> {
+  return invokeCommandOrThrow<ImageSetDetails>('get_image_set_details', { setId })
+}
+
+export function updateImageSetDetails(
+  setId: string,
+  input: UpdateImageSetInput
+): Promise<ImageSetDetails> {
+  return invokeCommandOrThrow<ImageSetDetails>('update_image_set_details', { setId, input })
+}
+
+export function renameImageSet(setId: string, title: string): Promise<ImageSetDetails> {
+  return invokeCommandOrThrow<ImageSetDetails>('rename_image_set', { setId, title })
+}
+
+export function setImageSetCover(setId: string, imageId: string): Promise<ImageSetDetails> {
+  return invokeCommandOrThrow<ImageSetDetails>('set_image_set_cover', { setId, imageId })
+}
+
+export function reorderImageSet(
+  setId: string,
+  imageIds: string[]
+): Promise<ImageSetDetails> {
+  return invokeCommandOrThrow<ImageSetDetails>('reorder_image_set', { setId, imageIds })
+}
+
+export function removeImageFromSet(
+  setId: string,
+  imageId: string
+): Promise<ImageSetDetails | null> {
+  return invokeCommandOrThrow<ImageSetDetails | null>('remove_image_from_set', {
+    setId,
+    imageId
+  })
+}
+
+export function deleteImageSet(setId: string): Promise<null> {
+  return invokeCommandOrThrow<null>('delete_image_set', { setId })
+}
+
+export function setImageSetFavorite(setId: string, favorite: boolean): Promise<GalleryImage> {
+  return invokeCommandOrThrow<GalleryImage>('set_image_set_favorite', { setId, favorite })
+}
+
+export function moveImageSet(
+  setId: string,
+  collectionId: string,
+  folderId: string | null
+): Promise<GalleryImage> {
+  return invokeCommandOrThrow<GalleryImage>('move_image_set', {
+    setId,
+    collectionId,
+    folderId
+  })
+}
+
+export function addImagesToSet(setId: string, paths: string[]): Promise<ImportReport> {
+  return invokeCommandOrThrow<ImportReport>('add_images_to_set', { setId, paths })
 }

@@ -26,8 +26,13 @@ export interface FolderDeleteSummary {
 
 export type Tone = 'dark' | 'light' | 'mixed' | 'unknown'
 
+export type GalleryCardKind = 'image' | 'set'
+
 export interface GalleryImage {
+  kind: GalleryCardKind
   id: string
+  coverImageId: string
+  imageCount: number
   collectionId: string
   folderId: string | null
   filename: string
@@ -142,6 +147,32 @@ export interface ImageDetails {
 }
 
 export interface UpdateImageDetailsInput {
+  title: string | null
+  description: string | null
+  visualTheme: string | null
+  designScheme: string | null
+  tags: string[]
+}
+
+export interface ImageSetDetails {
+  id: string
+  collectionId: string
+  collectionName: string
+  folderId: string | null
+  folderName: string | null
+  title: string | null
+  description: string | null
+  visualTheme: string | null
+  designScheme: string | null
+  isFavorite: boolean
+  coverImageId: string
+  tags: TagSummary[]
+  images: ImageDetails[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface UpdateImageSetInput {
   title: string | null
   description: string | null
   visualTheme: string | null

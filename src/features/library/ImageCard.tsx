@@ -1,5 +1,5 @@
 import { memo, useState, type MouseEvent } from 'react'
-import { HeartIcon, ImageIcon, MoreIcon } from '../../components/Icons'
+import { HeartIcon, ImageIcon, MoreIcon, SetIcon } from '../../components/Icons'
 import { imageUrl } from '../../lib/imageUrl'
 import type { GalleryImage } from './types'
 
@@ -19,8 +19,14 @@ export const ImageCard = memo(function ImageCard({
   onMenu
 }: ImageCardProps) {
   const [failed, setFailed] = useState(false)
-  const title = image.title?.trim() || image.filename
-  const meta = `${image.width}×${image.height}${image.dominantColor ? ` · ${image.dominantColor.toUpperCase()}` : ''}`
+  const isSet = image.kind === 'set'
+  const title = image.title?.trim() || (isSet ? 'Untitled set' : image.filename)
+  const meta = isSet
+    ? `${image.imageCount} images${image.dominantColor ? ` · ${image.dominantColor.toUpperCase()}` : ''}`
+    : `${image.width}×${image.height}${image.dominantColor ? ` · ${image.dominantColor.toUpperCase()}` : ''}`
+  const openLabel = isSet
+    ? `Open image set ${title} (${image.imageCount} images)`
+    : `Open ${title}`
 
   const handleContextMenu = (event: MouseEvent) => {
     event.preventDefault()
@@ -30,6 +36,7 @@ export const ImageCard = memo(function ImageCard({
   return (
     <article
       className="card"
+      data-kind={image.kind}
       data-selected={selected || undefined}
       data-favorite={image.isFavorite || undefined}
       onContextMenu={handleContextMenu}
@@ -38,7 +45,7 @@ export const ImageCard = memo(function ImageCard({
         type="button"
         className="card-open"
         data-image-id={image.id}
-        aria-label={`Open ${title}`}
+        aria-label={openLabel}
         aria-pressed={selected}
         onClick={() => onSelect(image.id)}
       >
@@ -50,7 +57,7 @@ export const ImageCard = memo(function ImageCard({
           ) : (
             <img
               className="card-image"
-              src={imageUrl(image.id, 'thumb')}
+              src={imageUrl(image.coverImageId, 'thumb')}
               alt=""
               loading="lazy"
               decoding="async"
@@ -60,6 +67,12 @@ export const ImageCard = memo(function ImageCard({
             />
           )}
           {image.tone !== 'unknown' ? <span className="card-badge">{image.tone}</span> : null}
+          {isSet ? (
+            <span className="card-set-badge" title={`${image.imageCount} images in set`}>
+              <SetIcon width={11} height={11} />
+              <span>{image.imageCount}</span>
+            </span>
+          ) : null}
         </div>
         <div className="card-caption">
           <span className="card-title" title={title}>

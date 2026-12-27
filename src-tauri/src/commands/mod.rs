@@ -1,5 +1,6 @@
 pub mod images;
 pub mod library;
+pub mod sets;
 
 use crate::error::{AppError, Result};
 

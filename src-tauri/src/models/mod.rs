@@ -179,6 +179,8 @@ pub struct ImportReport {
     pub imported: usize,
     pub duplicates_skipped: usize,
     pub failed: usize,
+    #[serde(default)]
+    pub set_id: Option<String>,
     pub items: Vec<ImportItemResult>,
 }
 
@@ -189,6 +191,7 @@ impl ImportReport {
             imported: 0,
             duplicates_skipped: 0,
             failed: 0,
+            set_id: None,
             items: Vec::new(),
         }
     }
@@ -236,10 +239,23 @@ pub struct FolderSummary {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GalleryCardKind {
+    Image,
+    Set,
+}
+
+/// One masonry card. A standalone image card has `kind = image`, `id` equal to
+/// the image ID and `imageCount = 1`. A multi-image set card has `kind = set`,
+/// `id` equal to the set ID and `coverImageId` pointing at its cover image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GalleryImage {
+    pub kind: GalleryCardKind,
     pub id: String,
+    pub cover_image_id: String,
+    pub image_count: i64,
     pub collection_id: String,
     pub folder_id: Option<String>,
     pub filename: String,
@@ -384,6 +400,67 @@ pub struct ImageDetails {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateImageDetailsInput {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub visual_theme: Option<String>,
+    #[serde(default)]
+    pub design_scheme: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageSet {
+    pub id: String,
+    pub collection_id: String,
+    pub folder_id: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub visual_theme: Option<String>,
+    pub design_scheme: Option<String>,
+    pub is_favorite: bool,
+    pub cover_image_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewImageSet {
+    pub collection_id: String,
+    pub folder_id: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub visual_theme: Option<String>,
+    pub design_scheme: Option<String>,
+    pub cover_image_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageSetDetails {
+    pub id: String,
+    pub collection_id: String,
+    pub collection_name: String,
+    pub folder_id: Option<String>,
+    pub folder_name: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub visual_theme: Option<String>,
+    pub design_scheme: Option<String>,
+    pub is_favorite: bool,
+    pub cover_image_id: String,
+    pub tags: Vec<TagSummary>,
+    pub images: Vec<ImageDetails>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateImageSetInput {
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]

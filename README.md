@@ -8,7 +8,9 @@ OmaMuse is a local-first desktop application designed exclusively for [Omarchy](
 
 Inspired by Pinterest and modern visual asset managers, OmaMuse provides a beautiful and efficient environment for collecting, organizing and exploring visual inspiration.
 
-Whether it's UI designs, web interfaces, typography, interior design, architecture or photography, OmaMuse keeps all your visual references organized in one place.
+Whether it's UI designs, web interfaces, typography, interior design, architecture or photography, OmaMuse keeps all your visual references organized in one place. Related references can be grouped into **multi-image sets** that appear as one gallery card and open in a carousel viewer.
+
+**Post-v1 feature — Multi-image sets** is implemented on schema v3 (see `docs/ROADMAP.md`, `docs/PRODUCT_SPEC.md`, `docs/DATA_MODEL.md`).
 
 ![OmaMuse main window](screenshots/main.png)
 
@@ -104,12 +106,24 @@ Whether it's UI designs, web interfaces, typography, interior design, architectu
 - Installation, upgrade/migration backup, recovery and known-limitations documentation added in [`docs/INSTALL.md`](docs/INSTALL.md).
 - Release tagged locally as `v1.0.0`.
 
+**Post-v1 — Multi-Image Sets:** implemented.
+
+- Schema v3 adds `image_sets`, `image_set_members` and `image_set_tags` with a non-destructive migration that preserves all existing single-image rows and creates a pre-upgrade backup.
+- Multi-file import shows the selection count and optional set title, imports in selection order with the first image as default cover, and creates one set when at least two images import successfully. Single-file imports keep the existing single-image behavior.
+- Gallery shows one card per set using the cover thumbnail plus a subtle stacked-image icon and count; single-image cards are unchanged. Set cards support favorite, Move to…, Rename set…, Manage set… and Delete set….
+- Carousel viewer: one image at a time with arrows, Left/Right keys, `1 / N` position indicator, clickable thumbnail strip, horizontal wheel/touchpad scrolling and touch swipe; shared Set inspector info is separated from Current image info/palette.
+- Set management: rename, edit shared metadata/tags, change cover, reorder images, add images from picker, remove individual image (kept as a standalone single entry), move, favorite, and delete the entire set with confirmation. Removing from a two-image set dissolves it and transfers shared metadata to the remaining image.
+- Set deletion stages all managed files for safe restore on failure and removes set/member rows and files cleanly. Direct image-level delete/favorite/move/metadata edit on set members is refused with a clear conflict error.
+- Search/filter/facet/tag counts support set shared metadata, set tags and member technical filters.
+- Tests: new Rust integration suite `src-tauri/tests/image_sets.rs` plus frontend carousel/card/import-dialog tests; docs updated across `PRODUCT_SPEC`, `DESIGN_SYSTEM`, `TECHNICAL_ARCHITECTURE`, `DATA_MODEL`, `ROADMAP`, `README`.
+
 ## V1 Features (implemented)
 
 - Pinterest-style masonry gallery with preserved aspect ratios.
 - Image importing via file picker and drag and drop, with content-hash duplicate detection and an automatic `Unsorted` collection for imports without a chosen destination.
 - Original image preservation, thumbnails and viewer previews in local managed storage.
 - Collections (flat), nested folders, reusable tags, favorites, titles, descriptions, search, filtering and sorting.
+- Multi-image sets: one gallery card per set, carousel viewer with keyboard/arrow/wheel/touch/thumbnail navigation, shared set metadata/tags/favorite, cover selection, ordering, add/remove images and safe set deletion.
 - Integrated image detail viewer with previous/next navigation and an in-app full-resolution view.
 - Right-side metadata inspector with editable user metadata and automatic local metadata extraction.
 - Deterministic local color palette extraction (up to 16 representative colors, click-to-copy HEX).
@@ -175,11 +189,21 @@ Details and limitations are recorded in `docs/theme.md` and `docs/environment.md
 
 Use **Import** in the toolbar or empty state to open a native multi-file picker, or drop image files onto the window. Imports without an explicit collection go to an automatically created **Unsorted** collection.
 
+- Selecting one file imports it as a regular single image exactly as before.
+- Selecting/dropping multiple files shows the selection count and an optional **Set title** prompt; on confirm, successfully imported images become one image set in selection order (first image = default cover). If fewer than two import successfully, the image remains a single entry.
 - Accepted content: JPEG, PNG, WebP, GIF (static first frame). Unsupported or corrupt files fail individually without affecting the rest of the batch.
 - Duplicate files are detected by BLAKE3 content hash and skipped by default; the report shows the existing image ID.
-- A per-file report shows imported, duplicate-skipped and failed items with reasons.
+- A per-file report shows imported, duplicate-skipped and failed items with reasons, and notes when an image set was created.
 - Thumbnails (max 512px) and previews (max 2048px) are generated as lossy WebP; originals are preserved untouched.
 - Palette and tone are extracted locally and deterministically; regeneration commands exist for palette and derivatives.
+
+### Image Sets
+
+- Sets appear as one masonry card using the cover thumbnail with a subtle stacked-image icon and member count.
+- Clicking a set opens the viewer carousel: one image at a time, overlay arrows, `1 / N` position, thumbnail strip, Left/Right keys, horizontal wheel/touchpad and touch swipe.
+- The inspector separates shared **Set** metadata (title, description, collection, folder, theme, scheme, favorite, tags) from **Current image** facts and palette.
+- Card context menu and viewer actions support: Rename set, Edit set metadata/tags, Manage set (change cover, reorder, add images, remove image, delete set), Move set, Favorite set, Remove current image from set (kept in library as a single entry), and Delete set with confirmation.
+- Removing from a two-image set dissolves the set into a single-image entry that inherits the shared metadata; all files are preserved. Deleting a set removes all member files and database records safely with confirmation.
 
 ### Library Navigation
 
@@ -214,8 +238,8 @@ omamuse/
 │   ├── main.tsx
 │   ├── app/                 shell and error boundary
 │   ├── components/          reusable UI primitives, dialogs, context menu, icons
-│   ├── features/import/     file picker/drag-drop hook, report UI, types
-│   ├── features/library/    explorer tree + tags, filter bar, masonry gallery, cards, viewer, inspector, dialogs, API/types
+│   ├── features/import/     file picker/drag-drop hook, import set title dialog, report UI, types
+│   ├── features/library/    explorer tree + tags, filter bar, masonry gallery/cards, viewer/carousel, set manager, inspector, dialogs, API/types
 │   ├── features/settings/   Omarchy theme bridge, token mapping, hook
 │   ├── lib/                 IPC bridge, image URL, clipboard, formatters, small utilities
 │   └── styles/index.css     design tokens, fallback theme, shell, gallery, dialog styles
@@ -234,18 +258,19 @@ omamuse/
     │   ├── database/
     │   │   ├── mod.rs       connection configuration and handle
     │   │   ├── migrations.rs
-    │   │   ├── migrations/0001_initial_schema.sql, 0002_performance_indexes.sql
+    │   │   ├── migrations/0001_initial_schema.sql, 0002_performance_indexes.sql, 0003_image_sets.sql
     │   │   ├── validation.rs
-    │   │   └── repositories/  collections, folders, images, tags, metadata, palettes, settings
+    │   │   └── repositories/  collections, folders, images, image_sets, tags, metadata, palettes, settings
     │   ├── storage/
     │   │   ├── mod.rs       StorageProvider trait, derivatives, staging
     │   │   └── local_storage.rs
     │   ├── services/        metadata/EXIF, thumbnail/preview, palette/tone, import/regeneration,
-    │   │                    library queries/summaries, asset loading
-    │   ├── commands/        Tauri commands for import, regeneration, collections, folders, gallery, images
+    │   │                    library queries/summaries, image sets, asset loading
+    │   ├── commands/        Tauri commands for import, regeneration, collections, folders, gallery, images, sets
     │   └── protocol.rs      `omamuse://` local asset protocol handler
     └── tests/
         ├── fixtures/        small JPEG-with-EXIF and GIF test fixtures
+        ├── image_sets.rs    multi-image import/order, gallery cards, management, dissolve/delete, migration tests
         ├── phase2.rs        database, migration, repository and storage integration tests
         ├── phase3.rs        import pipeline, EXIF, derivatives, palette, cleanup integration tests
         ├── phase4.rs        collection/folder summaries, gallery queries, move/favorite, asset loading tests
@@ -289,15 +314,16 @@ The project documentation is the source of truth for development.
 | [environment.md](docs/environment.md) | Verified development environment findings |
 | [theme.md](docs/theme.md) | Verified Omarchy theme/font mechanism and limits |
 
-## Known Limitations (V1.0.0)
+## Known Limitations (V1.0.0 + Multi-Image Sets)
 
 - Search uses SQLite `LIKE` substring matching (no FTS5 ranking yet).
 - Supported inputs: JPEG, PNG, WebP and GIF (static first frame); AVIF is rejected. No video.
 - Full-resolution viewing loads the managed original through the local protocol; very large originals may be memory-heavy. No zoom/pan.
 - Collections are flat and non-empty collections must be emptied before deletion; folder reordering is not implemented (collection Move up/down is).
+- Image sets require at least two images; importing multiple files where fewer than two import successfully leaves the imported image as a regular single entry. A set reduces to a single-image entry when one of its last two images is removed. Set member files still count individually in collection/folder explorer counts; the gallery shows one card per set.
 - Thumbnails/previews are not auto-regenerated in bulk if missing; keep them in backups or use the regeneration command.
 - No auto-update, code signing, arm64 build or AppImage desktop-menu integration.
-- Secondary GUI actions (native file picker/drag-drop, export save dialog, click-to-copy, metadata edit submit, delete confirmation) are covered by backend tests and build checks; primary gallery/viewer/search/filter/tag flows and theme switching were verified in the live window.
+- Secondary GUI actions (native file picker/drag-drop, export save dialog, click-to-copy, metadata edit submit, delete confirmation) are covered by backend tests and build checks; primary gallery/viewer/search/filter/tag flows, image sets, and theme switching were verified in the live window.
 - See [`docs/INSTALL.md`](docs/INSTALL.md) for the complete list.
 
 ## License

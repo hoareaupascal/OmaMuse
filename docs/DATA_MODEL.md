@@ -11,11 +11,12 @@ Original image files are stored in the local filesystem, not inside SQLite.
 The data model must support:
 
 - Images.
+- Multi-image sets (ordered groups of images presented as one gallery card).
 - Collections.
 - Nested folders.
 - Tags.
-- Image-tag relationships.
-- Favorites.
+- Image-tag and set-tag relationships.
+- Favorites (per image or shared per set).
 - Image metadata.
 - Color palettes.
 - Application settings.
@@ -53,6 +54,12 @@ Image
     |
     └── Color Palette
 
+Image Set
+    |
+    ├── Set Members ─── Images (ordered, one set per image)
+    |
+    └── Set Tags ─── Tags
+
 Application Settings
 ```
 
@@ -60,14 +67,16 @@ Application Settings
 
 - A collection can contain multiple folders.
 - Folders can contain nested folders.
-- A folder can contain multiple images.
+- A folder can contain multiple images and image sets.
 - An image belongs to one primary collection.
 - An image can optionally belong directly to a collection without a folder.
 - An image can have multiple tags.
-- A tag can be associated with multiple images.
+- A tag can be associated with multiple images and image sets.
 - Each image has one associated metadata record.
 - Each image has one associated extracted color palette.
-- Favorites are represented as an image property.
+- Favorites are represented as an image property for standalone images, or as a shared set property for images inside a set.
+- An image may belong to at most one image set. Images not in a set remain ordinary single-image entries.
+- A set owns its shared metadata (title, description, collection, folder, tags, favorite, visual theme, design scheme), its cover selection and the ordered membership of at least two images.
 
 Collections and tags serve different purposes and must not be conflated.
 
@@ -82,6 +91,7 @@ Recommended representation: TEXT UUIDs.
 Entities requiring stable IDs:
 
 - Images.
+- Image sets.
 - Collections.
 - Folders.
 - Tags.
@@ -145,6 +155,60 @@ height: 1080
 format: JPEG
 is_favorite: 1
 ```
+
+### Multi-Image Sets (schema v3)
+
+Sets group existing image rows so they appear as one gallery card while every image keeps its own managed original, derivatives, dimensions, format, size, tone, dominant color, palette and EXIF. Shared metadata is stored once on the set, not duplicated across member images.
+
+#### `image_sets` Table
+
+| Column | Type | Description |
+|---|---|---|
+| id | TEXT | Primary UUID |
+| collection_id | TEXT | Required collection reference |
+| folder_id | TEXT | Optional folder reference |
+| title | TEXT | Optional shared set title |
+| description | TEXT | Optional shared description |
+| visual_theme | TEXT | Optional shared visual theme |
+| design_scheme | TEXT | Optional shared design scheme |
+| is_favorite | INTEGER | Shared favorite flag (0/1) |
+| cover_image_id | TEXT | Required member image used as the gallery cover |
+| created_at | TEXT | Creation timestamp |
+| updated_at | TEXT | Last modification timestamp |
+
+#### `image_set_members` Table
+
+| Column | Type | Description |
+|---|---|---|
+| set_id | TEXT | Set reference (`ON DELETE CASCADE`) |
+| image_id | TEXT | Unique image reference (`ON DELETE CASCADE`) |
+| position | INTEGER | Stable 0-based display/carousel order, unique per set |
+| added_at | TEXT | Membership timestamp |
+
+Composite primary key `(set_id, image_id)` plus `UNIQUE(image_id)` ensures an image belongs to at most one set.
+
+#### `image_set_tags` Table
+
+| Column | Type | Description |
+|---|---|---|
+| set_id | TEXT | Set reference (`ON DELETE CASCADE`) |
+| tag_id | TEXT | Tag reference (`ON DELETE CASCADE`) |
+| created_at | TEXT | Association timestamp |
+
+Composite primary key `(set_id, tag_id)`.
+
+#### Set Rules
+
+- `cover_image_id` references `images(id)` with `ON DELETE RESTRICT`; services must choose a new cover or dissolve/delete the set before deleting that image.
+- `collection_id`/`folder_id` use the same collection and composite same-collection folder constraints as images. Set moves update the set and its member image rows in one transaction so existing collection/folder counts and constraints stay consistent.
+- Shared metadata lives on `image_sets` (and set tags in `image_set_tags`). Member image rows keep only image-specific fields; their `title`/`description`/tag links are cleared and `is_favorite` is false while grouped. `image_metadata` keeps per-image automatic metadata (tone, dominant color, EXIF) and palette rows remain per image.
+- The first successfully imported image in a multi-file import is the default cover; membership order follows import selection order and is user-reorderable.
+- Removing one image from a set with three or more members deletes only its membership row, compacts positions, picks a new cover if needed and leaves the removed image as a standalone single-image entry (files untouched).
+- Removing an image from a two-image set dissolves the set: the remaining image inherits the set's shared metadata and tags, and both images remain in the library as single-image entries.
+- Deleting an entire set removes the set, member image rows, metadata/palette/tag links and managed files using the same staged safe-deletion sequence as a single image. Tag rows themselves remain.
+- Direct image-level delete/favorite/move/metadata edit operations are refused for set members with a clear conflict error to preserve set integrity.
+- Folder deletion clears `image_sets.folder_id` alongside images; sets and their images are not deleted.
+- Migration 3 adds these tables and indexes without modifying or copying existing single-image rows; pre-migration databases are backed up by the migration runner.
 
 ---
 
@@ -450,6 +514,13 @@ Recommended indexes:
 - `visual_theme`
 - `design_scheme`
 
+### Image Sets
+- `image_sets`: `collection_id`, `folder_id`, `is_favorite`, `created_at`, `updated_at`
+- `image_set_members`: composite primary key covers `set_id`; `UNIQUE(image_id)` covers reverse lookup and enforces one set per image
+- `image_set_tags`: composite primary key covers `set_id`; `tag_id`
+
+Facet queries union `image_metadata.visual_theme`/`design_scheme` with set-level values; tag counts include both image and set associations.
+
 ### Search
 
 Consider SQLite FTS5 for searching:
@@ -501,12 +572,21 @@ Use a safe deletion sequence so a failed filesystem operation does not silently 
 - Folders: in a transaction, move images to the collection root (or chosen destination) and reparent or explicitly delete child folders per user choice.
 - Never silently delete original image files when deleting organizational structures.
 
+### Multi-Image Import / Set Operations
+
+1. A single-file import follows the normal single-image import path and never creates a set.
+2. A multi-file import imports each file through the normal safe pipeline (per-file metadata, palette, derivatives, duplicate skipping). If at least two images import successfully, one `image_sets` row and `image_set_members` rows are created in a transaction in selection order with the first image as cover; partial failures/duplicates are reported per item. If fewer than two import successfully, the imported image remains a normal single image.
+3. Adding images to an existing set imports through the same pipeline into the set's collection/folder and appends new members in order; a linking failure cleans up the newly imported images.
+4. Set mutations (rename/shared metadata/tags, cover, reorder, add, remove member, move, favorite) run in transactions and maintain membership positions, cover invariants and synced collection/folder values.
+5. Deleting a set stages all member originals/thumbnails/previews in `tmp/`, deletes the set row and member image rows in one transaction, then removes the staged files; on any failure files are restored and the transaction rolls back.
+
 ---
 
 ## 14. Database Migrations
 
 - Migration `1` (`initial_schema`, `src-tauri/src/database/migrations/0001_initial_schema.sql`) creates tables `collections`, `folders`, `images`, `tags`, `image_tags`, `image_metadata`, `color_palettes` and `app_settings` plus their base indexes.
-- Migration `2` (`performance_indexes`, `0002_performance_indexes.sql`) adds `idx_images_updated_at`, `idx_images_file_size`, `idx_collections_sort_order` and `idx_folders_sort_order`. `migrations::LATEST_VERSION` is `2`.
+- Migration `2` (`performance_indexes`, `0002_performance_indexes.sql`) adds `idx_images_updated_at`, `idx_images_file_size`, `idx_collections_sort_order` and `idx_folders_sort_order`.
+- Migration `3` (`image_sets`, `0003_image_sets.sql`) adds `image_sets`, `image_set_members` and `image_set_tags` with their indexes. It is additive and preserves every existing single-image row. `migrations::LATEST_VERSION` is `3`.
 
 Use versioned migrations.
 
@@ -569,5 +649,6 @@ Do not add synchronization-specific complexity until synchronization is actually
 12. Database migrations are mandatory.
 13. Deleting organizational structures must never silently delete original images.
 14. Preserve future cloud synchronization compatibility without implementing it in V1.
+15. Multi-image sets group ordered member images while keeping each image's technical metadata/files; shared set metadata is stored once on the set, never duplicated into member rows.
 
 **The objective is a clean, relational and extensible data model that makes organizing thousands of visual references straightforward.**

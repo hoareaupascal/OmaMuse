@@ -5,11 +5,12 @@ interface DialogProps {
   title: string
   children: ReactNode
   footer?: ReactNode
+  wide?: boolean
   onClose: () => void
 }
 
 /** Accessible modal dialog with Escape/scrim dismissal and basic focus trap. */
-export function Dialog({ title, children, footer, onClose }: DialogProps) {
+export function Dialog({ title, children, footer, wide = false, onClose }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -51,7 +52,13 @@ export function Dialog({ title, children, footer, onClose }: DialogProps) {
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="dialog-panel" role="dialog" aria-modal="true" aria-label={title} ref={panelRef}>
+      <div
+        className={wide ? 'dialog-panel dialog-panel-wide' : 'dialog-panel'}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        ref={panelRef}
+      >
         <header className="dialog-head">
           <h2 className="dialog-title">{title}</h2>
           <button type="button" className="icon-btn" aria-label="Close dialog" title="Close" onClick={onClose}>

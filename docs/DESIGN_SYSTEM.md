@@ -231,6 +231,7 @@ Requirements:
 - Scale it to fit the available space.
 - Use a theme-compatible background.
 - Support previous and next image navigation.
+- For multi-image sets, present a restrained horizontal carousel: one image at a time, overlay prev/next arrows, a `1 / N` position indicator in the top bar, a compact thumbnail strip beneath the stage, keyboard Left/Right movement within the set, horizontal wheel/touchpad and touch swipe navigation where supported. Keep the stage and inspector layout unchanged and responsive.
 - Support keyboard navigation.
 - Provide a close action.
 - Allow opening the image at full native resolution inside the viewer (`Open Full`). In V1 this is an in-app full-resolution view; do not launch an external image viewer or hand the file to another program.
@@ -280,6 +281,13 @@ It must display:
 
 Metadata should be clearly separated into compact sections.
 
+For image sets, distinguish shared set metadata from current-image metadata:
+
+- **Set** section: title/description, member count, collection, folder, visual theme, design scheme, favorite and shared tags.
+- **Current image** section: filename, path, resolution, size, format, tone, dominant color and the current image palette.
+
+Do not duplicate shared set fields inside each member's current-image facts.
+
 Requirements:
 
 - Independent vertical scrolling.
@@ -294,8 +302,10 @@ Provide actions near the bottom of the inspector:
 
 - Download / Export: save a copy to a user-selected location.
 - Open Full: open the image at native resolution inside the viewer (in-app; never launches an external program in V1).
-- Edit: modify title, description, tags, visual theme and design scheme.
-- Delete: remove the image from the library, with confirmation.
+- Edit: modify title, description, tags, visual theme and design scheme (for a set, these are shared set fields).
+- Manage set (sets only): opens the set manager dialog for title/rename, cover selection, ordering, adding/removing images and deleting the set.
+- Remove from set (sets only, in the current-image section): detach the current image with confirmation; keep it as a single-image entry.
+- Delete: remove the image from the library, with confirmation. For sets this is "Delete set" and removes the whole set after confirmation.
 
 Destructive actions must be clearly distinguished from ordinary actions and use the theme's danger token rather than a hardcoded color.
 
@@ -337,6 +347,8 @@ Requirements:
 - Favorite interaction.
 - Contextual actions where appropriate.
 
+Multi-image sets use the cover thumbnail only, with a subtle stacked-image icon and member count overlay (the cover replaces the image, never a collage/grid). Their caption shows the set title (or "Untitled set") and member count/dominant color. Single-image cards remain visually unchanged. Use the shared theme tokens, compact type scale and restrained chrome for set management (rename, cover, order, add/remove, delete) rather than introducing a new visual language.
+
 Avoid excessive shadows, gradients, rounded containers or decorative effects.
 
 The images themselves should remain the primary visual focus.
@@ -374,6 +386,7 @@ Prefer reusable components for:
 - Filter controls.
 - Metadata inspector.
 - Color palette.
+- Set manager dialog (rename, cover, reorder, add/remove images, delete confirmation).
 - Context menus.
 - Dialogs.
 - Tooltips.
@@ -496,5 +509,6 @@ The final implementation must adapt these concepts to Omarchy's existing design 
 10. Maintain the right-side metadata inspector.
 11. Avoid unnecessary visual decoration.
 12. Avoid duplicating existing theme or component infrastructure.
+13. Keep single-image cards/viewer unchanged; set cards use cover thumbnail + subtle stacked icon/count, and set viewers separate shared Set info from Current image info.
 
 **The ultimate objective is for OmaMuse to feel like a natural, native member of the Omarchy desktop ecosystem.**

@@ -14,5 +14,6 @@ export interface ImportReport {
   imported: number
   duplicatesSkipped: number
   failed: number
+  setId?: string | null
   items: ImportItemResult[]
 }

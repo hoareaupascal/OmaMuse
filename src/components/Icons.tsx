@@ -176,6 +176,17 @@ export function ImageIcon(props: IconProps) {
   )
 }
 
+/** Stacked frames — a multi-image set. */
+export function SetIcon(props: IconProps) {
+  return (
+    <svg {...stroke} aria-hidden {...props}>
+      <rect x="7.5" y="7.5" width="12.5" height="11.5" rx="1.5" />
+      <path d="M5 16.5V6.5A1.5 1.5 0 0 1 6.5 5h10.5" />
+      <path d="m10.5 16 2.8-2.8 2 2 3-3" />
+    </svg>
+  )
+}
+
 export function AlertIcon(props: IconProps) {
   return (
     <svg {...stroke} aria-hidden {...props}>

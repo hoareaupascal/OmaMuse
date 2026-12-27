@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ContextMenu } from '../../components/ContextMenu'
 import { CloseIcon, ImageIcon } from '../../components/Icons'
 import * as api from './api'
+import { ConfirmDialog } from './ConfirmDialog'
 import { ImageCard } from './ImageCard'
+import { ManageSetDialog } from './ManageSetDialog'
 import { MoveImageDialog } from './MoveImageDialog'
+import { TextPromptDialog } from './TextPromptDialog'
 import { Viewer } from './Viewer'
 import type {
   GalleryFilters,
   GalleryImage,
   GalleryScope,
   GallerySort,
-  ImageDetails
+  ImageDetails,
+  ImageSetDetails
 } from './types'
 
 const GALLERY_GAP = 12
@@ -59,6 +63,9 @@ export function Gallery({
   const [menu, setMenu] = useState<{ image: GalleryImage; x: number; y: number } | null>(null)
   const [moveTarget, setMoveTarget] = useState<GalleryImage | null>(null)
   const [viewerImage, setViewerImage] = useState<GalleryImage | null>(null)
+  const [manageTarget, setManageTarget] = useState<GalleryImage | null>(null)
+  const [renameTarget, setRenameTarget] = useState<GalleryImage | null>(null)
+  const [deleteSetTarget, setDeleteSetTarget] = useState<GalleryImage | null>(null)
 
   const hasActiveFilters = Boolean(
     filters.search ||
@@ -249,11 +256,7 @@ export function Gallery({
         if (selectedImageId === updated.id) onSelectImage(null)
       } else {
         setItems(previous => previous.map(item => (item.id === updated.id ? updated : item)))
-        setViewerImage(previous =>
-          previous && previous.id === updated.id
-            ? { ...previous, isFavorite: updated.isFavorite, updatedAt: updated.updatedAt }
-            : previous
-        )
+        setViewerImage(previous => (previous && previous.id === updated.id ? updated : previous))
       }
     },
     [scope, viewerImage, selectedImageId, onSelectImage]
@@ -263,7 +266,10 @@ export function Gallery({
     async (image: GalleryImage) => {
       setActionError(null)
       try {
-        const updated = await api.setImageFavorite(image.id, !image.isFavorite)
+        const updated =
+          image.kind === 'set'
+            ? await api.setImageSetFavorite(image.id, !image.isFavorite)
+            : await api.setImageFavorite(image.id, !image.isFavorite)
         applyFavoriteUpdate(updated)
       } catch (caught) {
         setActionError(errorMessage(caught))
@@ -295,6 +301,44 @@ export function Gallery({
     [onMutated, hasActiveFilters, loadPage]
   )
 
+  const handleSetChanged = useCallback(
+    (details: ImageSetDetails) => {
+      const cover =
+        details.images.find(image => image.id === details.coverImageId) ?? details.images[0]
+      const update = (item: GalleryImage): GalleryImage =>
+        item.id === details.id
+          ? {
+              ...item,
+              title: details.title,
+              isFavorite: details.isFavorite,
+              updatedAt: details.updatedAt,
+              coverImageId: details.coverImageId,
+              imageCount: details.images.length,
+              ...(cover
+                ? {
+                    filename: cover.filename,
+                    width: cover.width,
+                    height: cover.height,
+                    aspectRatio: cover.aspectRatio,
+                    tone: cover.tone,
+                    dominantColor: cover.dominantColor
+                  }
+                : {})
+            }
+          : item
+      setItems(previous => previous.map(update))
+      setViewerImage(previous => {
+        if (!previous) return previous
+        if (previous.id !== details.id) return previous
+        // Keep the active card snapshot in sync without changing viewer state.
+        return update(previous)
+      })
+      onMutated()
+      if (hasActiveFilters) void loadPage(0, false)
+    },
+    [onMutated, hasActiveFilters, loadPage]
+  )
+
   const handleDeleted = useCallback(
     (imageId: string) => {
       setItems(previous => previous.filter(item => item.id !== imageId))
@@ -305,6 +349,13 @@ export function Gallery({
     },
     [onSelectImage, onMutated]
   )
+
+  const handleSetGone = useCallback(() => {
+    setViewerImage(null)
+    onSelectImage(null)
+    void loadPage(0, false)
+    onMutated()
+  }, [loadPage, onMutated, onSelectImage])
 
   const handleMenu = useCallback((image: GalleryImage, x: number, y: number) => {
     setMenu({ image, x, y })
@@ -324,9 +375,29 @@ export function Gallery({
         {
           label: 'Move to…',
           onSelect: () => setMoveTarget(menu.image)
-        }
+        },
+        ...(menu.image.kind === 'set'
+          ? [
+              {
+                label: 'Rename set…',
+                onSelect: () => setRenameTarget(menu.image)
+              },
+              {
+                label: 'Manage set…',
+                onSelect: () => setManageTarget(menu.image)
+              },
+              {
+                label: 'Delete set…',
+                danger: true,
+                onSelect: () => setDeleteSetTarget(menu.image)
+              }
+            ]
+          : [])
       ]
     : []
+
+  const hasSetCards = items.some(item => item.kind === 'set')
+  const footerUnit = hasSetCards ? 'item' : 'image'
 
   return (
     <div className="gallery" ref={galleryRef}>
@@ -402,7 +473,8 @@ export function Gallery({
             </div>
           ) : (
             <div className="gallery-end">
-              {total} image{total === 1 ? '' : 's'}
+              {total} {footerUnit}
+              {total === 1 ? '' : 's'}
             </div>
           )}
           <div ref={sentinelRef} className="gallery-sentinel" aria-hidden />
@@ -426,15 +498,78 @@ export function Gallery({
         />
       ) : null}
 
+      {renameTarget ? (
+        <TextPromptDialog
+          title="Rename set"
+          label="Set title"
+          initialValue={renameTarget.title ?? ''}
+          confirmLabel="Rename"
+          onClose={() => setRenameTarget(null)}
+          onSubmit={async name => {
+            const updated = await api.renameImageSet(renameTarget.id, name)
+            const update = (item: GalleryImage): GalleryImage =>
+              item.id === updated.id
+                ? { ...item, title: updated.title, updatedAt: updated.updatedAt }
+                : item
+            setItems(previous => previous.map(update))
+            setViewerImage(previous => (previous ? update(previous) : previous))
+            onMutated()
+          }}
+        />
+      ) : null}
+
+      {manageTarget ? (
+        <ManageSetDialog
+          setId={manageTarget.id}
+          onClose={() => setManageTarget(null)}
+          onChanged={handleSetChanged}
+          onGone={() => {
+            setManageTarget(null)
+            void loadPage(0, false)
+            onMutated()
+          }}
+          onDeleted={() => {
+            const id = manageTarget.id
+            setManageTarget(null)
+            handleDeleted(id)
+          }}
+        />
+      ) : null}
+
+      {deleteSetTarget ? (
+        <ConfirmDialog
+          title="Delete set"
+          confirmLabel="Delete set"
+          danger
+          onClose={() => setDeleteSetTarget(null)}
+          onConfirm={async () => {
+            const id = deleteSetTarget.id
+            await api.deleteImageSet(id)
+            handleDeleted(id)
+          }}
+        >
+          <p>
+            Delete the set <strong>{deleteSetTarget.title?.trim() || 'Untitled set'}</strong> and all{' '}
+            {deleteSetTarget.imageCount} images in it?
+          </p>
+          <p>
+            This removes the managed originals, thumbnails, previews and metadata. Files outside OmaMuse
+            are never touched. This cannot be undone.
+          </p>
+        </ConfirmDialog>
+      ) : null}
+
       {viewerImage ? (
         <Viewer
-          image={viewerImage}
+          card={viewerImage}
           canNavigate={items.length > 1}
           onClose={closeViewer}
           onPrev={() => navigateViewer(-1)}
           onNext={() => navigateViewer(1)}
           onFavoriteChanged={applyFavoriteUpdate}
           onDetailsChanged={handleDetailsChanged}
+          onSetChanged={handleSetChanged}
+          onSetGone={handleSetGone}
           onDeleted={handleDeleted}
         />
       ) : null}

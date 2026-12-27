@@ -1,4 +1,4 @@
-use crate::database::repositories::{collections, folders, images, tags};
+use crate::database::repositories::{collections, folders, image_sets, images, tags};
 use crate::database::Database;
 use crate::error::{AppError, Result};
 use crate::models::{
@@ -163,6 +163,11 @@ pub fn set_image_favorite(
     favorite: bool,
 ) -> Result<GalleryImage> {
     db.with_conn(|conn| {
+        if image_sets::find_set_for_image(conn, id)?.is_some() {
+            return Err(AppError::Conflict(
+                "Image belongs to an image set. Favorite the set instead.".to_string(),
+            ));
+        }
         images::set_favorite(conn, id, favorite)?;
         images::get_gallery(conn, id)
     })
@@ -175,6 +180,11 @@ pub fn move_image(
     folder_id: Option<&str>,
 ) -> Result<GalleryImage> {
     db.with_conn(|conn| {
+        if image_sets::find_set_for_image(conn, id)?.is_some() {
+            return Err(AppError::Conflict(
+                "Image belongs to an image set. Move the set instead.".to_string(),
+            ));
+        }
         images::move_image(conn, id, collection_id, folder_id)?;
         images::get_gallery(conn, id)
     })

@@ -58,7 +58,8 @@ pub fn list(conn: &Connection) -> Result<Vec<Tag>> {
 pub fn list_with_counts(conn: &Connection) -> Result<Vec<TagListEntry>> {
     let mut statement = conn.prepare(
         "SELECT t.id, t.name,
-                (SELECT COUNT(*) FROM image_tags it WHERE it.tag_id = t.id) AS image_count
+                (SELECT COUNT(*) FROM image_tags it WHERE it.tag_id = t.id)
+                + (SELECT COUNT(*) FROM image_set_tags st WHERE st.tag_id = t.id) AS image_count
          FROM tags t
          ORDER BY t.name_normalized ASC",
     )?;
@@ -74,7 +75,8 @@ pub fn list_with_counts(conn: &Connection) -> Result<Vec<TagListEntry>> {
 
 pub fn image_count_for_tag(conn: &Connection, id: &str) -> Result<i64> {
     conn.query_row(
-        "SELECT COUNT(*) FROM image_tags WHERE tag_id = ?1",
+        "SELECT (SELECT COUNT(*) FROM image_tags WHERE tag_id = ?1)
+              + (SELECT COUNT(*) FROM image_set_tags WHERE tag_id = ?1)",
         params![id],
         |row| row.get(0),
     )

@@ -233,6 +233,15 @@ pub fn delete(conn: &Connection, id: &str) -> Result<FolderDeleteSummary> {
         params![id],
     )? as u64;
 
+    // Sets live in the same collection/folder hierarchy as images; keep them
+    // aligned when a folder is deleted without deleting the sets.
+    tx.execute(
+        "UPDATE image_sets
+         SET folder_id = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE folder_id = ?1",
+        params![id],
+    )?;
+
     let reparented_folders = tx.execute(
         "UPDATE folders
          SET parent_id = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')

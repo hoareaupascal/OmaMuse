@@ -6,8 +6,8 @@ use crate::database::repositories::{collections, folders};
 use crate::database::validation::{normalize_hex_color, require_non_empty};
 use crate::error::{AppError, Result};
 use crate::models::{
-    FilterFacets, GalleryImage, GalleryPage, GalleryQuery, GalleryScope, GallerySort, Image,
-    NewImage, Tone,
+    FilterFacets, GalleryCardKind, GalleryImage, GalleryPage, GalleryQuery, GalleryScope,
+    GallerySort, Image, NewImage, Tone,
 };
 
 const COLUMNS: &str = "id, collection_id, folder_id, filename, title, description, storage_key, \
@@ -227,6 +227,9 @@ pub fn move_image(
 type RawGalleryRow = (
     String,
     String,
+    String,
+    i64,
+    String,
     Option<String>,
     String,
     Option<String>,
@@ -255,32 +258,73 @@ fn map_gallery_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawGalleryRow> {
         row.get(10)?,
         row.get(11)?,
         row.get(12)?,
+        row.get(13)?,
+        row.get(14)?,
+        row.get(15)?,
     ))
 }
 
 fn gallery_from_raw(raw: RawGalleryRow) -> GalleryImage {
-    let tone = raw.9.parse::<Tone>().unwrap_or(Tone::Unknown);
+    let kind = match raw.0.as_str() {
+        "set" => GalleryCardKind::Set,
+        _ => GalleryCardKind::Image,
+    };
+    let tone = raw.12.parse::<Tone>().unwrap_or(Tone::Unknown);
     GalleryImage {
-        id: raw.0,
-        collection_id: raw.1,
-        folder_id: raw.2,
-        filename: raw.3,
-        title: raw.4,
-        width: raw.5,
-        height: raw.6,
-        aspect_ratio: raw.7,
-        is_favorite: raw.8 != 0,
+        kind,
+        id: raw.1,
+        cover_image_id: raw.2,
+        image_count: raw.3,
+        collection_id: raw.4,
+        folder_id: raw.5,
+        filename: raw.6,
+        title: raw.7,
+        width: raw.8,
+        height: raw.9,
+        aspect_ratio: raw.10,
+        is_favorite: raw.11 != 0,
         tone,
-        dominant_color: raw.10,
-        created_at: raw.11,
-        updated_at: raw.12,
+        dominant_color: raw.13,
+        created_at: raw.14,
+        updated_at: raw.15,
     }
 }
 
-const GALLERY_SELECT: &str = "SELECT i.id, i.collection_id, i.folder_id, i.filename, i.title, i.width, i.height, i.aspect_ratio, i.is_favorite, COALESCE(m.tone, 'unknown'), m.dominant_color, i.created_at, i.updated_at FROM images i LEFT JOIN image_metadata m ON m.image_id = i.id";
+/// Cards are either standalone images (no set membership) or image sets
+/// presented by their cover. Sets count as one card and are sorted/faceted
+/// using their cover image's technical metadata.
+const CARDS_CTE: &str = "cards AS (
+    SELECT 'image' AS kind, i.id AS id, i.id AS cover_image_id, 1 AS image_count,
+           i.collection_id, i.folder_id, i.filename, i.title, i.description,
+           i.width, i.height, i.aspect_ratio, i.is_favorite,
+           COALESCE(m.tone, 'unknown') AS tone, m.dominant_color,
+           m.visual_theme AS visual_theme, m.design_scheme AS design_scheme,
+           i.format, i.file_size, i.created_at, i.updated_at
+    FROM images i
+    LEFT JOIN image_metadata m ON m.image_id = i.id
+    WHERE NOT EXISTS (SELECT 1 FROM image_set_members sm WHERE sm.image_id = i.id)
+    UNION ALL
+    SELECT 'set' AS kind, s.id AS id, s.cover_image_id AS cover_image_id,
+           (SELECT COUNT(*) FROM image_set_members sm2 WHERE sm2.set_id = s.id) AS image_count,
+           s.collection_id, s.folder_id,
+           ci.filename AS filename, s.title AS title, s.description AS description,
+           ci.width AS width, ci.height AS height, ci.aspect_ratio AS aspect_ratio,
+           s.is_favorite AS is_favorite,
+           COALESCE(cm.tone, 'unknown') AS tone, cm.dominant_color,
+           s.visual_theme AS visual_theme, s.design_scheme AS design_scheme,
+           ci.format AS format, ci.file_size AS file_size,
+           s.created_at AS created_at, s.updated_at AS updated_at
+    FROM image_sets s
+    JOIN images ci ON ci.id = s.cover_image_id
+    LEFT JOIN image_metadata cm ON cm.image_id = s.cover_image_id
+)";
+
+const CARD_FIELDS: &str = "c.kind, c.id, c.cover_image_id, c.image_count, c.collection_id, \
+c.folder_id, c.filename, c.title, c.width, c.height, c.aspect_ratio, c.is_favorite, c.tone, \
+c.dominant_color, c.created_at, c.updated_at";
 
 pub fn get_gallery(conn: &Connection, id: &str) -> Result<GalleryImage> {
-    let sql = format!("{GALLERY_SELECT} WHERE i.id = ?1");
+    let sql = format!("WITH {CARDS_CTE} SELECT {CARD_FIELDS} FROM cards c WHERE c.id = ?1");
     let raw: Option<RawGalleryRow> = conn
         .query_row(&sql, params![id], map_gallery_raw)
         .optional()?;
@@ -317,33 +361,38 @@ pub fn list_gallery(conn: &Connection, query: &GalleryQuery) -> Result<GalleryPa
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
 
-    let mut cte = "";
+    let mut folder_cte = "";
     let mut conditions: Vec<String> = Vec::new();
     let mut filter_params: Vec<Value> = Vec::new();
 
     match query.scope {
         GalleryScope::All => {}
-        GalleryScope::Favorites => conditions.push("i.is_favorite = 1".to_string()),
+        GalleryScope::Favorites => conditions.push("c.is_favorite = 1".to_string()),
         GalleryScope::Collection => {
             let collection_id = query.collection_id.clone().ok_or_else(|| {
                 AppError::InvalidInput("collection scope requires collectionId".to_string())
             })?;
-            conditions.push("i.collection_id = ?".to_string());
+            conditions.push("c.collection_id = ?".to_string());
             filter_params.push(Value::Text(collection_id));
         }
         GalleryScope::Folder => {
             let folder_id = query.folder_id.clone().ok_or_else(|| {
                 AppError::InvalidInput("folder scope requires folderId".to_string())
             })?;
-            cte = "WITH RECURSIVE subtree(id) AS (
+            folder_cte = "subtree(id) AS (
                        SELECT ?
                        UNION ALL
                        SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
-                   ) ";
-            conditions.push("i.folder_id IN (SELECT id FROM subtree)".to_string());
+                   ), ";
+            conditions.push("c.folder_id IN (SELECT id FROM subtree)".to_string());
             filter_params.push(Value::Text(folder_id));
         }
     }
+    let with_clause = if folder_cte.is_empty() {
+        format!("WITH {CARDS_CTE} ")
+    } else {
+        format!("WITH RECURSIVE {folder_cte}{CARDS_CTE} ")
+    };
 
     let filters = &query.filters;
 
@@ -352,54 +401,98 @@ pub fn list_gallery(conn: &Connection, query: &GalleryQuery) -> Result<GalleryPa
             let pattern = format!("%{}%", escape_like(term));
             let tag_pattern = format!("%{}%", escape_like(&term.to_lowercase()));
             conditions.push(
-                "(COALESCE(i.title, '') LIKE ? ESCAPE '\\' \
-                  OR i.filename LIKE ? ESCAPE '\\' \
-                  OR COALESCE(i.description, '') LIKE ? ESCAPE '\\' \
+                "(COALESCE(c.title, '') LIKE ? ESCAPE '\\' \
+                  OR c.filename LIKE ? ESCAPE '\\' \
+                  OR COALESCE(c.description, '') LIKE ? ESCAPE '\\' \
                   OR EXISTS (SELECT 1 FROM image_tags it \
                              JOIN tags t ON t.id = it.tag_id \
-                             WHERE it.image_id = i.id \
-                               AND t.name_normalized LIKE ? ESCAPE '\\'))"
+                             WHERE c.kind = 'image' AND it.image_id = c.id \
+                               AND t.name_normalized LIKE ? ESCAPE '\\') \
+                  OR EXISTS (SELECT 1 FROM image_set_tags st \
+                             JOIN tags t ON t.id = st.tag_id \
+                             WHERE c.kind = 'set' AND st.set_id = c.id \
+                               AND t.name_normalized LIKE ? ESCAPE '\\') \
+                  OR EXISTS (SELECT 1 FROM image_set_members sm \
+                             JOIN images mi ON mi.id = sm.image_id \
+                             WHERE c.kind = 'set' AND sm.set_id = c.id \
+                               AND mi.filename LIKE ? ESCAPE '\\'))"
                     .to_string(),
             );
             filter_params.push(Value::Text(pattern.clone()));
             filter_params.push(Value::Text(pattern.clone()));
-            filter_params.push(Value::Text(pattern));
+            filter_params.push(Value::Text(pattern.clone()));
+            filter_params.push(Value::Text(tag_pattern.clone()));
             filter_params.push(Value::Text(tag_pattern));
+            filter_params.push(Value::Text(pattern));
         }
     }
 
+    // Image-technical filters (format, tone, dominant color, resolution) match
+    // a standalone image itself or, for a set, any member image. They are
+    // combined so a single member must satisfy all active technical filters.
+    let mut card_image_conditions: Vec<String> = Vec::new();
+    let mut member_image_conditions: Vec<String> = Vec::new();
+    let mut card_image_params: Vec<Value> = Vec::new();
+    let mut member_image_params: Vec<Value> = Vec::new();
+
     if let Some(format) = clean_filter_value(filters.format.as_ref()) {
-        conditions.push("UPPER(i.format) = UPPER(?)".to_string());
-        filter_params.push(Value::Text(format.to_string()));
+        card_image_conditions.push("UPPER(c.format) = UPPER(?)".to_string());
+        member_image_conditions.push("UPPER(fi.format) = UPPER(?)".to_string());
+        card_image_params.push(Value::Text(format.to_string()));
+        member_image_params.push(Value::Text(format.to_string()));
     }
     if let Some(tone) = clean_filter_value(filters.tone.as_ref()) {
-        conditions.push("COALESCE(m.tone, 'unknown') = ?".to_string());
-        filter_params.push(Value::Text(tone.to_ascii_lowercase()));
+        card_image_conditions.push("c.tone = ?".to_string());
+        member_image_conditions.push("COALESCE(fm.tone, 'unknown') = ?".to_string());
+        card_image_params.push(Value::Text(tone.to_ascii_lowercase()));
+        member_image_params.push(Value::Text(tone.to_ascii_lowercase()));
     }
     if let Some(color) = clean_filter_value(filters.dominant_color.as_ref()) {
         let normalized = normalize_hex_color(color)?;
-        conditions.push("m.dominant_color = ?".to_string());
-        filter_params.push(Value::Text(normalized));
-    }
-    if let Some(theme) = clean_filter_value(filters.visual_theme.as_ref()) {
-        conditions.push("m.visual_theme = ? COLLATE NOCASE".to_string());
-        filter_params.push(Value::Text(theme.to_string()));
-    }
-    if let Some(scheme) = clean_filter_value(filters.design_scheme.as_ref()) {
-        conditions.push("m.design_scheme = ? COLLATE NOCASE".to_string());
-        filter_params.push(Value::Text(scheme.to_string()));
+        card_image_conditions.push("c.dominant_color = ?".to_string());
+        member_image_conditions.push("fm.dominant_color = ?".to_string());
+        card_image_params.push(Value::Text(normalized.clone()));
+        member_image_params.push(Value::Text(normalized));
     }
     if let Some(min_long_edge) = filters.min_long_edge {
         if min_long_edge > 0 {
-            conditions.push("MAX(i.width, i.height) >= ?".to_string());
-            filter_params.push(Value::Integer(min_long_edge));
+            card_image_conditions.push("MAX(c.width, c.height) >= ?".to_string());
+            member_image_conditions.push("MAX(fi.width, fi.height) >= ?".to_string());
+            card_image_params.push(Value::Integer(min_long_edge));
+            member_image_params.push(Value::Integer(min_long_edge));
         }
+    }
+    if !card_image_conditions.is_empty() {
+        conditions.push(format!(
+            "((c.kind = 'image' AND {}) OR (c.kind = 'set' AND EXISTS (\
+                 SELECT 1 FROM image_set_members sm \
+                 JOIN images fi ON fi.id = sm.image_id \
+                 LEFT JOIN image_metadata fm ON fm.image_id = fi.id \
+                 WHERE sm.set_id = c.id AND {})))",
+            card_image_conditions.join(" AND "),
+            member_image_conditions.join(" AND ")
+        ));
+        filter_params.extend(card_image_params);
+        filter_params.extend(member_image_params);
+    }
+
+    if let Some(theme) = clean_filter_value(filters.visual_theme.as_ref()) {
+        conditions.push("c.visual_theme = ? COLLATE NOCASE".to_string());
+        filter_params.push(Value::Text(theme.to_string()));
+    }
+    if let Some(scheme) = clean_filter_value(filters.design_scheme.as_ref()) {
+        conditions.push("c.design_scheme = ? COLLATE NOCASE".to_string());
+        filter_params.push(Value::Text(scheme.to_string()));
     }
     if let Some(tag_id) = clean_filter_value(filters.tag_id.as_ref()) {
         conditions.push(
-            "EXISTS (SELECT 1 FROM image_tags fit WHERE fit.image_id = i.id AND fit.tag_id = ?)"
+            "((c.kind = 'image' AND EXISTS (SELECT 1 FROM image_tags fit \
+                 WHERE fit.image_id = c.id AND fit.tag_id = ?)) \
+              OR (c.kind = 'set' AND EXISTS (SELECT 1 FROM image_set_tags fst \
+                 WHERE fst.set_id = c.id AND fst.tag_id = ?)))"
                 .to_string(),
         );
+        filter_params.push(Value::Text(tag_id.to_string()));
         filter_params.push(Value::Text(tag_id.to_string()));
     }
 
@@ -409,8 +502,7 @@ pub fn list_gallery(conn: &Connection, query: &GalleryQuery) -> Result<GalleryPa
         format!("WHERE {}", conditions.join(" AND "))
     };
 
-    let join = "LEFT JOIN image_metadata m ON m.image_id = i.id";
-    let count_sql = format!("{cte}SELECT COUNT(*) FROM images i {join} {where_clause}");
+    let count_sql = format!("{with_clause}SELECT COUNT(*) FROM cards c {where_clause}");
     let total: i64 = conn.query_row(
         &count_sql,
         params_from_iter(filter_params.iter()),
@@ -418,14 +510,14 @@ pub fn list_gallery(conn: &Connection, query: &GalleryQuery) -> Result<GalleryPa
     )?;
 
     let order_by = match query.sort {
-        GallerySort::Recent => "i.created_at DESC, i.id ASC",
-        GallerySort::Modified => "i.updated_at DESC, i.id ASC",
-        GallerySort::Filename => "i.filename COLLATE NOCASE ASC, i.id ASC",
-        GallerySort::Dimensions => "(i.width * i.height) DESC, i.id ASC",
-        GallerySort::Size => "i.file_size DESC, i.id ASC",
+        GallerySort::Recent => "c.created_at DESC, c.id ASC",
+        GallerySort::Modified => "c.updated_at DESC, c.id ASC",
+        GallerySort::Filename => "c.filename COLLATE NOCASE ASC, c.id ASC",
+        GallerySort::Dimensions => "(c.width * c.height) DESC, c.id ASC",
+        GallerySort::Size => "c.file_size DESC, c.id ASC",
     };
     let items_sql = format!(
-        "{cte}{GALLERY_SELECT} {where_clause} ORDER BY {order_by} LIMIT ? OFFSET ?"
+        "{with_clause}SELECT {CARD_FIELDS} FROM cards c {where_clause} ORDER BY {order_by} LIMIT ? OFFSET ?"
     );
     let mut item_params = filter_params;
     item_params.push(Value::Integer(limit));
@@ -469,15 +561,23 @@ pub fn filter_facets(conn: &Connection) -> Result<FilterFacets> {
         )?,
         visual_themes: distinct_strings(
             conn,
-            "SELECT DISTINCT visual_theme FROM image_metadata
-             WHERE visual_theme IS NOT NULL AND trim(visual_theme) <> ''
-             ORDER BY visual_theme COLLATE NOCASE ASC",
+            "SELECT visual_theme FROM (
+                 SELECT visual_theme FROM image_metadata
+                 WHERE visual_theme IS NOT NULL AND trim(visual_theme) <> ''
+                 UNION
+                 SELECT visual_theme FROM image_sets
+                 WHERE visual_theme IS NOT NULL AND trim(visual_theme) <> ''
+             ) ORDER BY visual_theme COLLATE NOCASE ASC",
         )?,
         design_schemes: distinct_strings(
             conn,
-            "SELECT DISTINCT design_scheme FROM image_metadata
-             WHERE design_scheme IS NOT NULL AND trim(design_scheme) <> ''
-             ORDER BY design_scheme COLLATE NOCASE ASC",
+            "SELECT design_scheme FROM (
+                 SELECT design_scheme FROM image_metadata
+                 WHERE design_scheme IS NOT NULL AND trim(design_scheme) <> ''
+                 UNION
+                 SELECT design_scheme FROM image_sets
+                 WHERE design_scheme IS NOT NULL AND trim(design_scheme) <> ''
+             ) ORDER BY design_scheme COLLATE NOCASE ASC",
         )?,
     })
 }

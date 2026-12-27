@@ -97,7 +97,9 @@ export function MoveImageDialog({ image, onClose, onMoved }: MoveImageDialogProp
   }, [folders, loadingFolders, folderId])
 
   const flatFolders = useMemo(() => flattenFolders(folders), [folders])
-  const imageLabel = image.title?.trim() || image.filename
+  const isSet = image.kind === 'set'
+  const imageLabel = image.title?.trim() || (isSet ? 'Untitled set' : image.filename)
+  const noun = isSet ? 'set' : 'image'
 
   const handleCollectionChange = (nextId: string) => {
     setCollectionId(nextId)
@@ -108,7 +110,9 @@ export function MoveImageDialog({ image, onClose, onMoved }: MoveImageDialogProp
     setSubmitting(true)
     setError(null)
     try {
-      const updated = await api.moveImage(image.id, collectionId, folderId)
+      const updated = isSet
+        ? await api.moveImageSet(image.id, collectionId, folderId)
+        : await api.moveImage(image.id, collectionId, folderId)
       onMoved(updated)
       onClose()
     } catch (caught) {
@@ -122,7 +126,7 @@ export function MoveImageDialog({ image, onClose, onMoved }: MoveImageDialogProp
 
   return (
     <Dialog
-      title="Move image"
+      title={isSet ? 'Move set' : 'Move image'}
       onClose={onClose}
       footer={
         <>
@@ -135,13 +139,14 @@ export function MoveImageDialog({ image, onClose, onMoved }: MoveImageDialogProp
             onClick={() => void handleSubmit()}
             disabled={busy || !collectionId}
           >
-            {submitting ? 'Moving…' : 'Move image'}
+            {submitting ? 'Moving…' : `Move ${noun}`}
           </button>
         </>
       }
     >
       <p className="dialog-note">
         Move <strong>{imageLabel}</strong> to a collection or folder.
+        {isSet ? ' All images in the set move together.' : ''}
       </p>
       <label className="field">
         <span className="field-label">Collection</span>

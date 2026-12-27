@@ -17,12 +17,19 @@ pub async fn import_images(
     state: State<'_, AppState>,
     paths: Vec<String>,
     collection_id: Option<String>,
+    set_title: Option<String>,
 ) -> Result<ImportReport> {
     let db = state.db.clone();
     let storage = state.storage.clone();
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     run_blocking("import", move || {
-        image_service::import_files(&db, storage.as_ref(), &paths, collection_id.as_deref())
+        image_service::import_files_with_title(
+            &db,
+            storage.as_ref(),
+            &paths,
+            collection_id.as_deref(),
+            set_title.as_deref(),
+        )
     })
     .await
 }
